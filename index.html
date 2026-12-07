@@ -2280,7 +2280,7 @@
   // Fill in your own project's config (Firebase console → Project settings → General → Your apps → SDK setup).
   // This is a public client config, not a secret — real protection comes from the Realtime Database
   // security rules (see FIREBASE_SETUP.md), which restrict each account to its own "positions/<uid>" node.
-  const firebaseConfig = {
+   const firebaseConfig = {
   apiKey: "AIzaSyAb2s0CBOVR8DBhlCVPJZpQ21XMZh_fIh0",
   authDomain: "trading-dashboard-be05e.firebaseapp.com",
   databaseURL: "https://trading-dashboard-be05e-default-rtdb.firebaseio.com",
@@ -2306,6 +2306,7 @@
   // --- trading friend backend (free Cloudflare Worker — see trading-friend-worker/SETUP.md) ---
   // After deploying the Worker, paste its workers.dev URL here (no path needed).
   const TRADING_FRIEND_ENDPOINT = "https://trading-friend.shivamk345.workers.dev";
+  function snapshotToEntries(val) {
     if (!val) return [];
     return Object.keys(val)
       // Firebase RTDB silently drops keys whose value is an empty array/object (e.g. a clean
