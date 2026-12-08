@@ -520,6 +520,8 @@
     <button class="tdd-navbtn" data-tab="capital">Capital guard</button>
     <button class="tdd-navbtn" data-tab="fees">P&amp;L after fees</button>
     <button class="tdd-navbtn" data-tab="analytics">Analytics</button>
+    <div class="tdd-navgroup-label">library</div>
+    <button class="tdd-navbtn" data-tab="materials">Materials</button>
     <div class="tdd-sidebar-foot">streak: <span class="tdd-mono" id="tdd-streak-foot">0</span> days · trades: <span class="tdd-mono" id="tdd-count-foot">0</span></div>
     <div class="tdd-auth-box" id="tdd-auth-box">
       <button class="tdd-auth-btn" id="tdd-auth-signin-btn">Sign in</button>
@@ -1252,6 +1254,34 @@
       <div id="tdd-fees-table"></div>
     </div>
 
+    <!-- MATERIALS -->
+    <div class="tdd-panel" id="panel-materials">
+      <h1 class="tdd-h1">Materials</h1>
+      <p class="tdd-sub">PDFs shared by the admin. Every signed-in user can read and download them; only the admin can upload or delete.</p>
+      <div class="tdd-plan" id="tdd-mat-admin" style="margin-bottom:16px; display:none;">
+        <div class="tdd-pnl-title">Upload a PDF (admin)</div>
+        <div class="tdd-field" style="margin-bottom:8px;"><label for="tdd-mat-title">Title</label><input type="text" id="tdd-mat-title" maxlength="120" placeholder="e.g. Market structure notes"></div>
+        <div class="tdd-field" style="margin-bottom:8px;"><label for="tdd-mat-desc">Short description (optional)</label><input type="text" id="tdd-mat-desc" maxlength="300"></div>
+        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+          <input type="file" id="tdd-mat-file" accept="application/pdf,.pdf">
+          <button class="tdd-btn small" id="tdd-mat-upload">Upload</button>
+          <span class="tdd-pnl-note" id="tdd-mat-status" style="margin:0;"></span>
+        </div>
+        <p class="tdd-pnl-note" id="tdd-mat-limit" style="margin-top:8px;"></p>
+      </div>
+      <div class="tdd-field" style="margin-bottom:12px; max-width:340px;"><input type="search" id="tdd-mat-search" placeholder="Search materials"></div>
+      <div id="tdd-mat-viewer" style="display:none; margin-bottom:16px;" class="tdd-plan">
+        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px;">
+          <b id="tdd-mat-viewer-title" style="flex:1; min-width:140px;"></b>
+          <button class="tdd-btn small ghost" id="tdd-mat-viewer-open">Open in new tab</button>
+          <button class="tdd-btn small ghost" id="tdd-mat-viewer-dl">Download</button>
+          <button class="tdd-btn small ghost" id="tdd-mat-viewer-close">Close</button>
+        </div>
+        <iframe id="tdd-mat-frame" title="PDF viewer" style="width:100%; height:70vh; border:1px solid var(--border); border-radius:6px; background:#fff;"></iframe>
+      </div>
+      <div id="tdd-mat-list"></div>
+    </div>
+
     <!-- ANALYTICS -->
     <div class="tdd-panel" id="panel-analytics">
       <h1 class="tdd-h1">What the log actually says</h1>
@@ -1435,6 +1465,7 @@
     $('.tdd-navbtn[data-tab="' + tab + '"]').classList.add('active');
     $('#panel-' + tab).classList.add('active');
     if (tab === 'livechart') ensureChartLoaded();
+    if (tab === 'materials') renderMaterials();
   }
   // --- pre-trade reminder: shown once per browser session before a NEW trade (not when editing) ---
   let pretradeSeen = false;
@@ -2344,6 +2375,136 @@
     }
   }
 
+  // --- Materials: PDFs the admin uploads, readable by every signed-in user ---
+  // Stored in the free Realtime Database (no paid Storage needed): materials/meta/<id> holds the title and file info,
+  // materials/data/<id>/cNNNN holds the file as base64 text split into chunks. Only the admin can write (see the rules).
+  const MATERIAL_MAX_MB = 8;          // largest PDF accepted (database free tier is 1 GB in total)
+  const MATERIAL_CHUNK = 200000;      // base64 characters per database write
+  let materialsRef = null, materials = [], materialsErr = '', materialUrl = null, materialOpen = null, materialBusy = false;
+  function isMaterialAdmin() { return isFriendAdmin(); }
+  function fmtBytes(n) { n = Number(n) || 0; return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
+  function renderMaterials() {
+    const list = $('#tdd-mat-list'); if (!list) return;
+    const admin = isMaterialAdmin();
+    $('#tdd-mat-admin').style.display = admin ? 'block' : 'none';
+    $('#tdd-mat-limit').textContent = 'PDF files only, up to ' + MATERIAL_MAX_MB + ' MB each. Every signed-in user will see it straight away.';
+    if (!currentUser) { list.innerHTML = '<p class="tdd-pnl-note">Sign in to see the materials.</p>'; return; }
+    const q = $('#tdd-mat-search').value.trim().toLowerCase();
+    const rows = materials.filter(m => !q || ((m.title || '') + ' ' + (m.desc || '') + ' ' + (m.name || '')).toLowerCase().indexOf(q) !== -1);
+    if (!rows.length) {
+      list.innerHTML = '<p class="tdd-pnl-note">' + escHtml(materialsErr ? 'Could not load the materials: ' + materialsErr + ' (check the Firebase rules for "materials").' : materials.length ? 'Nothing matches your search.' : 'No materials uploaded yet.') + '</p>';
+      return;
+    }
+    list.innerHTML = rows.map(m => '<div class="tdd-plan" style="margin-bottom:10px;"><div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;"><div style="flex:1; min-width:180px;"><b>' + escHtml(m.title || m.name) + '</b>' +
+      (m.desc ? '<div class="tdd-pnl-note" style="margin:2px 0 0;">' + escHtml(m.desc) + '</div>' : '') +
+      '<div class="tdd-pnl-note" style="margin:2px 0 0;">' + escHtml(m.name || '') + ' · ' + fmtBytes(m.size) + (m.uploadedAt ? ' · ' + new Date(m.uploadedAt).toLocaleDateString() : '') + '</div></div>' +
+      '<button class="tdd-btn small" data-mat-view="' + escHtml(m.id) + '">View</button> <button class="tdd-btn small ghost" data-mat-dl="' + escHtml(m.id) + '">Download</button>' +
+      (admin ? ' <button class="tdd-btn small ghost" style="color:var(--rust);" data-mat-del="' + escHtml(m.id) + '">Delete</button>' : '') + '</div></div>').join('');
+  }
+  function attachMaterialsListener() {
+    if (!db || materialsRef) return;
+    materialsRef = db.ref('materials/meta');
+    materialsRef.on('value', snap => {
+      const v = snap.val() || {}; materialsErr = '';
+      materials = Object.keys(v).map(k => Object.assign({ id: k }, v[k])).sort((a, b) => (b.uploadedAt || 0) - (a.uploadedAt || 0));
+      renderMaterials();
+    }, err => { materialsErr = String((err && err.message) || err); materials = []; renderMaterials(); });
+  }
+  function detachMaterialsListener() {
+    if (materialsRef) { materialsRef.off(); materialsRef = null; }
+    materials = []; materialsErr = ''; closeMaterial(); renderMaterials();
+  }
+  function closeMaterial() {
+    if (materialUrl) { URL.revokeObjectURL(materialUrl); materialUrl = null; }
+    materialOpen = null;
+    const v = $('#tdd-mat-viewer'); if (v) { v.style.display = 'none'; $('#tdd-mat-frame').removeAttribute('src'); }
+  }
+  async function fetchMaterialBlob(m) {
+    const snap = await db.ref('materials/data/' + m.id).once('value');
+    const v = snap.val() || {};
+    const keys = Object.keys(v).sort();
+    if (!keys.length || keys.length !== Number(m.chunks)) throw new Error('the file is incomplete — ask the admin to upload it again');
+    const bin = atob(keys.map(k => v[k]).join(''));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: 'application/pdf' });
+  }
+  async function openMaterial(id, mode) {
+    const m = materials.find(x => x.id === id); if (!m || materialBusy) return;
+    materialBusy = true; const note = $('#tdd-mat-status');
+    try {
+      if (note) note.textContent = 'Loading ' + (m.title || m.name) + '…';
+      const blob = await fetchMaterialBlob(m);
+      if (mode === 'dl') {
+        const url = URL.createObjectURL(blob), a = document.createElement('a');
+        a.href = url; a.download = m.name || 'material.pdf'; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+      } else {
+        closeMaterial();
+        materialUrl = URL.createObjectURL(blob); materialOpen = m;
+        $('#tdd-mat-viewer-title').textContent = m.title || m.name;
+        $('#tdd-mat-frame').src = materialUrl;
+        $('#tdd-mat-viewer').style.display = 'block';
+        $('#tdd-mat-viewer').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      if (note) note.textContent = '';
+    } catch (e) { if (note) note.textContent = 'Could not load it: ' + String(e.message || e); }
+    materialBusy = false;
+  }
+  function readFileB64(file) {
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => { const s = String(r.result || ''), i = s.indexOf(','); resolve(i === -1 ? '' : s.slice(i + 1)); };
+      r.onerror = () => reject(r.error || new Error('could not read the file'));
+      r.readAsDataURL(file);
+    });
+  }
+  async function uploadMaterial() {
+    const st = $('#tdd-mat-status'), btn = $('#tdd-mat-upload');
+    if (!isMaterialAdmin() || !db) { st.textContent = 'Only the admin can upload.'; return; }
+    const f = $('#tdd-mat-file').files[0];
+    if (!f) { st.textContent = 'Choose a PDF first.'; return; }
+    if (f.type !== 'application/pdf' && !/\.pdf$/i.test(f.name)) { st.textContent = 'That is not a PDF.'; return; }
+    if (f.size > MATERIAL_MAX_MB * 1048576) { st.textContent = 'Too big (' + fmtBytes(f.size) + '). The limit is ' + MATERIAL_MAX_MB + ' MB.'; return; }
+    const title = $('#tdd-mat-title').value.trim() || f.name.replace(/\.pdf$/i, '');
+    btn.disabled = true; let id = null;
+    try {
+      st.textContent = 'Reading the file…';
+      const b64 = await readFileB64(f);
+      const n = Math.ceil(b64.length / MATERIAL_CHUNK);
+      id = db.ref('materials/meta').push().key;
+      for (let i = 0; i < n; i++) {
+        st.textContent = 'Uploading… ' + Math.round(i / n * 100) + '%';
+        await db.ref('materials/data/' + id + '/c' + String(i).padStart(4, '0')).set(b64.slice(i * MATERIAL_CHUNK, (i + 1) * MATERIAL_CHUNK));
+      }
+      await db.ref('materials/meta/' + id).set({ title: title, desc: $('#tdd-mat-desc').value.trim(), name: f.name, size: f.size, chunks: n, uploadedAt: firebase.database.ServerValue.TIMESTAMP, by: currentUser.email });
+      st.textContent = 'Uploaded.';
+      $('#tdd-mat-title').value = ''; $('#tdd-mat-desc').value = ''; $('#tdd-mat-file').value = '';
+    } catch (e) {
+      if (id) db.ref('materials/data/' + id).remove().catch(() => {});
+      st.textContent = 'Upload failed: ' + String((e && e.message) || e) + ' (check the Firebase rules for "materials").';
+    }
+    btn.disabled = false;
+  }
+  async function deleteMaterial(id) {
+    const m = materials.find(x => x.id === id); if (!m || !isMaterialAdmin()) return;
+    if (!confirm('Delete "' + (m.title || m.name) + '" for everyone?')) return;
+    try {
+      await db.ref('materials/meta/' + id).remove();
+      await db.ref('materials/data/' + id).remove();
+      if (materialOpen && materialOpen.id === id) closeMaterial();
+    } catch (e) { $('#tdd-mat-status').textContent = 'Delete failed: ' + String((e && e.message) || e); }
+  }
+  $('#tdd-mat-upload').addEventListener('click', uploadMaterial);
+  $('#tdd-mat-search').addEventListener('input', renderMaterials);
+  $('#tdd-mat-viewer-close').addEventListener('click', closeMaterial);
+  $('#tdd-mat-viewer-open').addEventListener('click', () => { if (materialUrl) window.open(materialUrl, '_blank'); });
+  $('#tdd-mat-viewer-dl').addEventListener('click', () => { if (materialOpen) openMaterial(materialOpen.id, 'dl'); });
+  $('#tdd-mat-list').addEventListener('click', e => {
+    const v = e.target.closest('[data-mat-view]'), d = e.target.closest('[data-mat-dl]'), x = e.target.closest('[data-mat-del]');
+    if (v) openMaterial(v.dataset.matView, 'view'); else if (d) openMaterial(d.dataset.matDl, 'dl'); else if (x) deleteMaterial(x.dataset.matDel);
+  });
+
   if (auth) {
     auth.onAuthStateChanged(user => {
       currentUser = user;
@@ -2354,6 +2515,7 @@
         attachStreakListener(user.uid);
         attachCapitalListener(user.uid);
         attachLedgerListener(user.uid);
+        attachMaterialsListener(); renderMaterials();
         closeAuthModal();
         if (pendingSaveAfterAuth) { pendingSaveAfterAuth = false; doSaveEntry(); }
         if (pendingPlaybookSyncAfterAuth) { pendingPlaybookSyncAfterAuth = false; doSyncPlaybook(); }
@@ -2366,6 +2528,7 @@
         detachStreakListener();
         detachCapitalListener();
         detachLedgerListener();
+        detachMaterialsListener();
         friendLoadSeq++;
         clearPlan();
         clearCustomStrategies();
