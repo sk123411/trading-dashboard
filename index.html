@@ -3259,7 +3259,7 @@
   $('#cap-save').addEventListener('click', saveCapital);
   setInterval(() => { renderCapitalLockBanner(); renderCapbox(); if ($('#panel-capital').classList.contains('active')) renderCapitalPanel(); }, 20000);
 
-  // --- entry confluence: six ticks you answer yourself; each tick is an equal share of 100% ---
+  // --- entry confluence: seven ticks you answer yourself; each tick is an equal share of 100% ---
   const CONF_GREEN = 80, CONF_YELLOW = 50; // percent bands: below YELLOW = red, below GREEN = yellow, at or above GREEN = green
   const CONF_ITEMS = [
     { id: 'reversal', name: 'Reversal candle made, matching one of your strategies' },
@@ -3267,6 +3267,7 @@
     { id: 'sweep', name: 'Liquidity sweep has happened' },
     { id: 'fvg', name: 'Trade is on an FVG area' },
     { id: 'closed', name: 'The 4H or 1H candle has closed' },
+    { id: 'bos', name: 'Taking the trade on a 4H candle: the 1H has also broken structure in your direction' },
     { id: 'level', name: 'Trade is on a trendline or a good support / resistance area' }
   ];
   function confLive() { return !editingId; }
